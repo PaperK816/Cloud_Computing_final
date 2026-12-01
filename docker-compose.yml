@@ -61,6 +61,16 @@ services:
     depends_on:
       - mongo
     restart: unless-stopped
+  
+  frontend:
+    build: ./frontend
+    container_name: ticket-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - ticket-service
+      - analytics-service
+    restart: unless-stopped
 
 volumes:
   mongo_data:
