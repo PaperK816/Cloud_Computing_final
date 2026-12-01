@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
 
 const TICKET_BASE = 'http://localhost:8001'
@@ -38,6 +38,28 @@ const form = ref({
   priority: 'medium',
   description: '',
   requester: '学生用户'
+})
+
+const categoryBars = computed(() => {
+  const entries = Object.entries(breakdown.value?.by_category || {})
+  const max = Math.max(1, ...entries.map(([, v]) => Number(v) || 0))
+  return entries.map(([label, count]) => ({
+    label,
+    count: Number(count) || 0,
+    percent: Math.round(((Number(count) || 0) / max) * 100)
+  }))
+})
+
+const priorityBars = computed(() => {
+  const order = ['urgent', 'high', 'medium', 'low']
+  const raw = breakdown.value?.by_priority || {}
+  const keys = Array.from(new Set([...order.filter((k) => k in raw), ...Object.keys(raw)]))
+  const max = Math.max(1, ...keys.map((k) => Number(raw[k]) || 0))
+  return keys.map((label) => ({
+    label,
+    count: Number(raw[label]) || 0,
+    percent: Math.round(((Number(raw[label]) || 0) / max) * 100)
+  }))
 })
 
 function notify(msg, error = false) {
@@ -117,17 +139,31 @@ async function createTicket() {
 }
 
 async function changeStatus(ticket, nextStatus) {
+  let remarkText = `状态变更为 ${nextStatus}`
+  if (nextStatus === 'REJECTED') {
+    const input = window.prompt(`请输入驳回工单 ${ticket.ticket_no} 的原因（可留空使用默认说明）：`, '信息不完整或不符合受理条件')
+    if (input === null) return
+    if (input.trim()) remarkText = input.trim()
+  }
+
   try {
     await axios.patch(`${TICKET_BASE}/api/tickets/${ticket.ticket_no}/status`, {
       status: nextStatus,
       operator: '前端控制台',
-      remark: `状态变更为 ${nextStatus}`
+      remark: remarkText
     })
     notify(`工单 ${ticket.ticket_no} 状态已更新为 ${nextStatus}`)
     await refreshAll()
   } catch (err) {
     notify(`更新状态失败：${err.response?.data?.detail || err.message}`, true)
   }
+}
+
+function statusTagClass(status) {
+  if (status === 'RESOLVED') return 'tag-resolved'
+  if (status === 'IN_PROGRESS') return 'tag-progress'
+  if (status === 'REJECTED') return 'tag-rejected'
+  return 'tag-pending'
 }
 
 onMounted(() => {
@@ -177,6 +213,50 @@ onMounted(() => {
       <div class="card stat-card">
         <div class="stat-label">已完成 (RESOLVED)</div>
         <div class="stat-value">{{ overview.status_breakdown?.RESOLVED ?? 0 }}</div>
+      </div>
+      <div class="card stat-card">
+        <div class="stat-label">已驳回 (REJECTED)</div>
+        <div class="stat-value text-danger">{{ overview.status_breakdown?.REJECTED ?? 0 }}</div>
+      </div>
+    </section>
+
+    <section class="viz-grid">
+      <div class="card">
+        <div class="panel-header">
+          <h2>工单分类分布</h2>
+          <span class="muted">按 category 聚合</span>
+        </div>
+        <div v-if="categoryBars.length === 0" class="empty-box">暂无分类统计数据</div>
+        <div v-else class="bar-list">
+          <div v-for="bar in categoryBars" :key="bar.label" class="bar-row">
+            <div class="bar-info">
+              <span class="bar-label">{{ bar.label }}</span>
+              <span class="bar-count">{{ bar.count }} 单</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill bar-fill-blue" :style="{ width: bar.percent + '%' }"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="panel-header">
+          <h2>工单优先级分布</h2>
+          <span class="muted">按 priority 聚合</span>
+        </div>
+        <div v-if="priorityBars.length === 0" class="empty-box">暂无优先级统计数据</div>
+        <div v-else class="bar-list">
+          <div v-for="bar in priorityBars" :key="bar.label" class="bar-row">
+            <div class="bar-info">
+              <span class="bar-label">{{ bar.label }}</span>
+              <span class="bar-count">{{ bar.count }} 单</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill bar-fill-amber" :style="{ width: bar.percent + '%' }"></div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -254,12 +334,13 @@ onMounted(() => {
                   <span class="tag">提交人：{{ item.requester }}</span>
                   <span class="tag">分类：{{ item.category }}</span>
                   <span class="tag tag-warn">优先级：{{ item.priority }}</span>
-                  <span class="tag tag-status">状态：{{ item.status }}</span>
+                  <span class="tag" :class="statusTagClass(item.status)">状态：{{ item.status }}</span>
                 </div>
               </div>
               <div class="actions">
                 <button class="btn btn-ghost" @click="changeStatus(item, 'IN_PROGRESS')">处理中</button>
                 <button class="btn btn-success" @click="changeStatus(item, 'RESOLVED')">已完成</button>
+                <button class="btn btn-danger" @click="changeStatus(item, 'REJECTED')">驳回</button>
               </div>
             </div>
             <p class="ticket-desc">{{ item.description }}</p>
@@ -385,7 +466,7 @@ h2 {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 18px;
 }
@@ -404,6 +485,65 @@ h2 {
   font-size: 26px;
   font-weight: 700;
   color: #0f172a;
+}
+
+.text-danger {
+  color: #dc2626;
+}
+
+.viz-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bar-info {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  color: #334155;
+}
+
+.bar-label {
+  font-weight: 600;
+}
+
+.bar-count {
+  color: #64748b;
+}
+
+.bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.bar-fill-blue {
+  background: #2563eb;
+}
+
+.bar-fill-amber {
+  background: #d97706;
 }
 
 .main-grid {
@@ -473,6 +613,11 @@ textarea {
 
 .btn-success {
   background: #16a34a;
+  color: #ffffff;
+}
+
+.btn-danger {
+  background: #dc2626;
   color: #ffffff;
 }
 
@@ -554,14 +699,30 @@ textarea {
   color: #92400e;
 }
 
-.tag-status {
+.tag-pending {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.tag-progress {
   background: #dbeafe;
   color: #1e40af;
+}
+
+.tag-resolved {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.tag-rejected {
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 .actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .ticket-desc {
@@ -619,6 +780,7 @@ textarea {
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .viz-grid,
   .main-grid {
     grid-template-columns: 1fr;
   }
